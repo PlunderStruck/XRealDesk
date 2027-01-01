@@ -191,23 +191,31 @@ public struct HeadPredictor: Sendable {
 
     /// The neural net's last hidden layer for these features (what its output layer reads).
     public static func netHidden(_ f: Features, net: Net) -> [Float]? {
-        let sizes = net.sizes
         guard net.isUsable else { return nil }
-        var x = [Float](repeating: 0, count: sizes[0])
-        for i in 0..<sizes[0] { x[i] = (f.values[i] - net.mean[i]) / max(net.scale[i], 1e-12) }
-        func layer(_ input: [Float], _ w: [Float], _ b: [Float], _ n: Int, tanh apply: Bool) -> [Float] {
-            var out = b
-            for i in 0..<input.count {
-                let v = input[i]
+
+        func layer(_ count: Int, weights: [Float], output: UnsafeMutableBufferPointer<Float>,
+                   input: (Int) -> Float) {
+            for i in 0..<count {
+                let v = input(i)
                 if v == 0 { continue }
-                let row = i * n
-                for j in 0..<n { out[j] += v * w[row + j] }
+                let row = i * output.count
+                for j in output.indices { output[j] += v * weights[row + j] }
             }
-            if apply { for j in 0..<n { out[j] = tanhf(out[j]) } }
-            return out
+            for j in output.indices { output[j] = tanhf(output[j]) }
         }
-        let h1 = layer(x, net.w1, net.b1, sizes[1], tanh: true)
-        return layer(h1, net.w2, net.b2, sizes[2], tanh: true)
+
+        // Normalize each feature as it is consumed. Only the final layer escapes.
+        return withUnsafeTemporaryAllocation(of: Float.self, capacity: net.b1.count) { h1 in
+            _ = h1.initialize(from: net.b1)
+            layer(featureCount, weights: net.w1, output: h1) { i in
+                (f.values[i] - net.mean[i]) / max(net.scale[i], 1e-12)
+            }
+            var h2 = net.b2
+            h2.withUnsafeMutableBufferPointer { output in
+                layer(h1.count, weights: net.w2, output: output) { h1[$0] }
+            }
+            return h2
+        }
     }
 
     /// All net outputs (degrees; 3 per horizon) from the last hidden layer and an output layer.
