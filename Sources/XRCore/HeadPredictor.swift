@@ -228,8 +228,16 @@ public struct HeadPredictor: Sendable {
         guard b3.count == 3 * hs.count, w3.count == hidden.count * b3.count, let first = hs.first, let last = hs.last else { return nil }
         let ms = Float(seconds * 1000)
         guard ms > 0 else { return .zero }
-        let o = netOutputs(hidden: hidden, w3: w3, b3: b3)
-        func at(_ k: Int) -> SIMD3<Float> { SIMD3(o[3 * k], o[3 * k + 1], o[3 * k + 2]) * (.pi / 180) }
+        // Only evaluate the one or two horizons needed for this prediction.
+        func at(_ k: Int) -> SIMD3<Float> {
+            let j = 3 * k
+            var s = SIMD3(b3[j], b3[j + 1], b3[j + 2])
+            for i in hidden.indices {
+                let r = i * b3.count + j
+                s += hidden[i] * SIMD3(w3[r], w3[r + 1], w3[r + 2])
+            }
+            return s * (.pi / 180)
+        }
         let r: SIMD3<Float>
         if ms <= first { r = at(0) * (ms / first) }
         else if ms >= last { r = at(hs.count - 1) * (ms / last) }
